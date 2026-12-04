@@ -62,13 +62,20 @@ public:
             readback_tick = modification_tick;
             tile_readbacks = 0;
         }
-        // Sparse depth queries benefit from tiles. If the CPU starts scanning
-        // the buffer, revert to the existing bulk download policy after four
-        // tile downloads, until rendering or another write changes the surface.
+        // Sparse depth queries benefit from tiles on desktop. If the CPU starts
+        // scanning the buffer, revert to bulk downloads after four tiles until
+        // rendering or another write changes the surface.
         if (!boost::icl::is_empty(selected) && selected != dirty &&
             request.upper() - request.lower() <= 8) {
+#ifdef __ANDROID__
+            // On mobile, synchronizing each sparse depth tile can cost more than
+            // transferring the owned dirty region once (e.g. lens-flare queries).
+            // Reuse the existing bulk fallback without crossing dirty ownership.
+            return dirty;
+#else
             if (tile_readbacks >= 4) return dirty;
             ++tile_readbacks;
+#endif
         }
         return selected;
     }
