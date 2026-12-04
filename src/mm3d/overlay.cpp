@@ -1383,6 +1383,29 @@ void Overlay::Draw(vk::CommandBuffer command, vk::Framebuffer framebuffer,
                 if(ImGui::Button("Toggle fullscreen"))fullscreen.store(true);
 #endif
                 ImGui::Text("Game: %.1f FPS | Presentation: %.1f FPS",state.timing.guest_fps,state.timing.host_fps);
+#ifdef __ANDROID__
+                ImGui::SeparatorText("Performance diagnostics (test build)");
+                const bool capturing = InterpolationPerformance::pending.load();
+                ImGui::BeginDisabled(capturing);
+                if(ImGui::Button("Capture performance (30 seconds)")) {
+                    LOG_INFO(Render_Vulkan,
+                        "Interpolation diagnostic configuration build={} mode={} resolution={}x "
+                        "hardware_shaders={} async_shaders={} vsync={} bloom_fix={} "
+                        "actor_distance={} prop_distance={}",
+                        Common::g_scm_rev,
+                        !state.settings.interpolation_60fps ? "original" :
+                            state.settings.interpolation_cpu_vertices ? "cpu" : "gpu",
+                        resolution.load(), hardware_shaders.load(), async_shaders.load(),
+                        vsync.load(), state.settings.fix_bloom,
+                        state.settings.actor_draw_distance, state.settings.prop_draw_distance);
+                    InterpolationPerformance::Start(CameraMidpoint::enabled.load(),
+                                                    CameraMidpoint::present_60.load());
+                }
+                ImGui::EndDisabled();
+                ImGui::TextWrapped(capturing ? "Capture pending or active." : "Ready to capture.");
+                ImGui::TextWrapped("Starts after 3 seconds. Resume gameplay and hold the same camera view for 30 seconds. Repeat with the sun out of view. Do not change graphics settings during a capture.");
+                ImGui::TextWrapped("Timing results are written to the local emulator log. No screenshots or game files are captured; nothing is uploaded.");
+#endif
                 end_page();
             }
 #ifdef ANDROID
