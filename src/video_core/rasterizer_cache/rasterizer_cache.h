@@ -1259,6 +1259,9 @@ bool RasterizerCache<T>::ValidateByReinterpretation(Surface& surface, SurfacePar
 
 template <class T>
 void RasterizerCache<T>::ClearAll(bool flush) {
+#if defined(__ANDROID__) && defined(ENABLE_MM3D_PRESENTATION)
+    MM3D::SunDepthExperiment::epoch.fetch_add(1, std::memory_order_relaxed);
+#endif
     const auto flush_interval = PageMap::interval_type::right_open(0x0, 0xFFFFFFFF);
     // Force flush all surfaces from the cache
     if (flush) {
@@ -1297,6 +1300,30 @@ void RasterizerCache<T>::FlushRegion(PAddr addr, u32 size, SurfaceId flush_surfa
         Surface& surface = slot_surfaces[surface_id];
 
 #if defined(__ANDROID__) && defined(ENABLE_MM3D_PRESENTATION)
+        // Only a guarded 32-bit JIT read of the observed depth owner may be
+        // served from an approximate snapshot. Do not modify dirty_regions.
+        if (auto* read = MM3D::SunDepthExperiment::active_read;
+            read && !flush_surface_id && size == 4 && read->paddr == addr &&
+            (region & flush_interval) == flush_interval &&
+            surface.addr == 0x18537fc0 && surface.width == 512 && surface.height == 400 &&
+            surface.stride == surface.width && surface.is_tiled && surface.levels == 1 &&
+            surface.pixel_format == PixelFormat::D24S8 &&
+            surface.type == SurfaceType::DepthStencil && surface.IsRegionValid(flush_interval)) {
+            if constexpr (requires { surface.TrySunSnapshot(addr, region, read->selected); }) {
+                if (read->selected == 4) {
+                    // Ablation: let memory.Read32 return existing backing bytes.
+                    read->bypass = true;
+                    MM3D::SunDepthExperiment::null_reads.fetch_add(1);
+                    return;
+                }
+                if (auto value = surface.TrySunSnapshot(addr, region, read->selected)) {
+                    read->value = value;
+                    MM3D::SunDepthExperiment::hits.fetch_add(1);
+                    return;
+                }
+                MM3D::SunDepthExperiment::misses.fetch_add(1);
+            }
+        }
         // Only external reads, not surface-specific internal cache flushes.
         const auto interval = surface.GetFlushInterval(flush_interval, region,
             !flush_surface_id && MM3D::SunDepthExperiment::mode.load(std::memory_order_relaxed) != 0);
@@ -1343,6 +1370,14 @@ void RasterizerCache<T>::InvalidateRegion(PAddr addr, u32 size, SurfaceId region
     }
 
     const SurfaceInterval invalid_interval(addr, addr + size);
+#if defined(__ANDROID__) && defined(ENABLE_MM3D_PRESENTATION)
+    // CPU writes must invalidate snapshots; normal GPU depth redraws are the
+    // expected producer of next-frame snapshots and do not change the epoch.
+    if (!region_owner_id && addr < 0x18537fc0u + 512u*400u*4u &&
+        u64(addr) + size > 0x18537fc0u) {
+        MM3D::SunDepthExperiment::epoch.fetch_add(1, std::memory_order_relaxed);
+    }
+#endif
 
     if (region_owner_id) {
         Surface& region_owner = slot_surfaces[region_owner_id];
@@ -1430,6 +1465,10 @@ void RasterizerCache<T>::RegisterSurface(SurfaceId surface_id) {
 template <class T>
 void RasterizerCache<T>::UnregisterSurface(SurfaceId surface_id) {
     Surface& surface = slot_surfaces[surface_id];
+#if defined(__ANDROID__) && defined(ENABLE_MM3D_PRESENTATION)
+    if (surface.addr == 0x18537fc0 && surface.pixel_format == PixelFormat::D24S8)
+        MM3D::SunDepthExperiment::epoch.fetch_add(1, std::memory_order_relaxed);
+#endif
     ASSERT_MSG(True(surface.flags & SurfaceFlagBits::Registered),
                "Trying to unregister an already unregistered surface");
 

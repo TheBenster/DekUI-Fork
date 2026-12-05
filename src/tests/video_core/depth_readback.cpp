@@ -5,6 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include "video_core/rasterizer_cache/surface_base.h"
 #include "mm3d/sun_depth_experiment.h"
+#include "video_core/utils.h"
 
 using namespace VideoCore;
 
@@ -149,4 +150,20 @@ TEST_CASE("Experimental sun read reuse is address context and time bounded", "[v
     REQUIRE_FALSE(cache.Find(address, context, 99, LifetimeNs(2)));
     cache.Select(3);
     REQUIRE_FALSE(cache.Find(address, context, 101, LifetimeNs(3)));
+}
+
+TEST_CASE("Sun snapshot word conversion follows tiled depth layout", "[video_core][depth_readback]") {
+    using namespace MM3D::SunDepthExperiment;
+    for (u32 row = 0; row < 3; ++row) {
+        for (u32 tile_x = 0; tile_x < 64; ++tile_x) {
+            for (u32 y = 0; y < 8; ++y) {
+                for (u32 x = 0; x < 8; ++x) {
+                    const u32 offset = row * row_bytes + tile_x * 256 +
+                                       VideoCore::MortonInterleave(x,y) * 4;
+                    REQUIRE(LinearWordIndex(offset,3) == (23-row*8-y)*512+tile_x*8+x);
+                }
+            }
+        }
+    }
+    REQUIRE(GuestDepthWord(0x123456ab) == 0xab123456);
 }

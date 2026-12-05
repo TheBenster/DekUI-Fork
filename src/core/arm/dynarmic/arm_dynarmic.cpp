@@ -654,7 +654,8 @@ public:
         const auto lifetime = LifetimeNs(selected);
         constexpr u32 depth_base = 0x1f537fc0;
         constexpr u32 depth_end = depth_base + 512 * 400 * 4;
-        if (!lifetime || (vaddr & 3u) || vaddr < depth_base || vaddr >= depth_end) {
+        if ((!lifetime && (selected < 4 || selected > 6)) || (vaddr & 3u) ||
+            vaddr < depth_base || vaddr >= depth_end) {
             return std::nullopt;
         }
         const auto& regs = parent.jit->Regs();
@@ -679,6 +680,15 @@ public:
             memory.Read32OrNullopt(0x00183e24) != 0xe1a01fc4u ||
             memory.Read32OrNullopt(0x00183e90) != 0xe79a0100u) {
             return std::nullopt;
+        }
+        if (selected >= 4) {
+            // The rasterizer must confirm the actual dirty owner is D24S8.
+            // Returning a value via this scope never overwrites guest RAM.
+            ReadOverride request{vaddr - Memory::VRAM_VADDR + Memory::VRAM_PADDR, selected};
+            ReadOverrideScope scope{request};
+            MM3D::InterpolationPerformance::GuestReadScope origin{vaddr,regs[15],regs[14]};
+            const u32 exact_or_backing = memory.Read32(vaddr);
+            return request.value.value_or(exact_or_backing);
         }
         const auto now = MM3D::InterpolationPerformance::Now();
         const u32 context = regs[9];

@@ -4,6 +4,7 @@
 
 #ifdef ENABLE_MM3D_PRESENTATION
 #include "mm3d/interpolation_performance.h"
+#include "mm3d/sun_depth_experiment.h"
 #include "mm3d/effect_capture.h"
 #endif
 #include "common/assert.h"
@@ -1492,6 +1493,15 @@ void RendererVulkan::DrawCursor(const Layout::FramebufferLayout& layout) {
 }
 
 void RendererVulkan::SwapBuffers() {
+#if defined(__ANDROID__) && defined(ENABLE_MM3D_PRESENTATION)
+    {
+        using namespace MM3D::SunDepthExperiment;
+        const auto f = frame.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (f % 150 == 0 && mode.load() >= 4)
+            LOG_INFO(Render_Vulkan, "Sun snapshot native_swap={} mode={} hits={} misses={} issued={} not_ready={} null_reads={}",
+                     f, mode.load(), hits.load(), misses.load(), issued.load(), not_ready.load(), null_reads.load());
+    }
+#endif
     system.perf_stats->StartSwap();
     screenRendered = false;
 #ifdef ENABLE_MM3D_PRESENTATION

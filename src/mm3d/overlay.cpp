@@ -1390,13 +1390,21 @@ void Overlay::Draw(vk::CommandBuffer command, vk::Framebuffer framebuffer,
                 ImGui::BeginDisabled(capturing);
                 int depth_mode = SunDepthExperiment::mode.load();
                 if (ImGui::Combo("Sun depth experiment", &depth_mode,
-                    "Original tile reads\0Accurate row prefetch\0Timed reuse (50 ms)\0Timed reuse (100 ms)\0")) {
+                    "Original tile reads\0Accurate row prefetch\0Timed reuse (50 ms)\0Timed reuse (100 ms)\0No readback (diagnostic only)\0Async snapshot (2 swaps)\0Async snapshot (4 swaps)\0")) {
                     SunDepthExperiment::mode.store(depth_mode);
+                    SunDepthExperiment::epoch.fetch_add(1);
+                    SunDepthExperiment::issued.store(0);
+                    SunDepthExperiment::not_ready.store(0);
+                    SunDepthExperiment::null_reads.store(0);
                     SunDepthExperiment::hits.store(0);
                     SunDepthExperiment::misses.store(0);
                     LOG_INFO(Render_Vulkan, "Sun depth experiment mode changed to {}", depth_mode);
                 }
-                ImGui::TextWrapped("Timed reuse can delay occlusion or affect other reads. Switch to Accurate row prefetch if artifacts appear.");
+                ImGui::TextWrapped("Experimental reuse/snapshot modes may delay occlusion. No readback deliberately uses stale backing memory: diagnostic only. Accurate row prefetch is the safe default.");
+                ImGui::Text("Snapshots: %llu issued / %llu not ready / %llu bypassed",
+                    static_cast<unsigned long long>(SunDepthExperiment::issued.load()),
+                    static_cast<unsigned long long>(SunDepthExperiment::not_ready.load()),
+                    static_cast<unsigned long long>(SunDepthExperiment::null_reads.load()));
                 ImGui::Text("Depth cache: %llu hits / %llu misses",
                     static_cast<unsigned long long>(SunDepthExperiment::hits.load()),
                     static_cast<unsigned long long>(SunDepthExperiment::misses.load()));
