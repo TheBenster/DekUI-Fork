@@ -34,6 +34,7 @@
 #include "audio_core/hle/accuracy.h"
 #include "mm3d/input_latency.h"
 #include "mm3d/interpolation_performance.h"
+#include "mm3d/sun_depth_experiment.h"
 #include "mm3d/draw_probe.h"
 #include "mm3d/pause_control.h"
 #include "mm3d/prompt_layer.h"
@@ -1387,17 +1388,31 @@ void Overlay::Draw(vk::CommandBuffer command, vk::Framebuffer framebuffer,
                 ImGui::SeparatorText("Performance diagnostics (test build)");
                 const bool capturing = InterpolationPerformance::pending.load();
                 ImGui::BeginDisabled(capturing);
+                int depth_mode = SunDepthExperiment::mode.load();
+                if (ImGui::Combo("Sun depth experiment", &depth_mode,
+                    "Original tile reads\0Accurate row prefetch\0Timed reuse (50 ms)\0Timed reuse (100 ms)\0")) {
+                    SunDepthExperiment::mode.store(depth_mode);
+                    SunDepthExperiment::hits.store(0);
+                    SunDepthExperiment::misses.store(0);
+                    LOG_INFO(Render_Vulkan, "Sun depth experiment mode changed to {}", depth_mode);
+                }
+                ImGui::TextWrapped("Timed reuse can delay occlusion or affect other reads. Switch to Accurate row prefetch if artifacts appear.");
+                ImGui::Text("Depth cache: %llu hits / %llu misses",
+                    static_cast<unsigned long long>(SunDepthExperiment::hits.load()),
+                    static_cast<unsigned long long>(SunDepthExperiment::misses.load()));
                 if(ImGui::Button("Capture performance (30 seconds)")) {
                     LOG_INFO(Render_Vulkan,
                         "Interpolation diagnostic configuration build={} mode={} resolution={}x "
                         "hardware_shaders={} async_shaders={} vsync={} bloom_fix={} "
-                        "actor_distance={} prop_distance={}",
+                        "actor_distance={} prop_distance={} depth_mode={}",
                         Common::g_scm_rev,
                         !state.settings.interpolation_60fps ? "original" :
                             state.settings.interpolation_cpu_vertices ? "cpu" : "gpu",
                         resolution.load(), hardware_shaders.load(), async_shaders.load(),
                         vsync.load(), state.settings.fix_bloom,
-                        state.settings.actor_draw_distance, state.settings.prop_draw_distance);
+                        state.settings.actor_draw_distance, state.settings.prop_draw_distance, depth_mode);
+                    SunDepthExperiment::hits.store(0);
+                    SunDepthExperiment::misses.store(0);
                     InterpolationPerformance::Start(CameraMidpoint::enabled.load(),
                                                     CameraMidpoint::present_60.load());
                 }

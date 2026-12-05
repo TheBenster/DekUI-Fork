@@ -1,5 +1,6 @@
 #ifdef ENABLE_MM3D_PRESENTATION
 #include "mm3d/interpolation_performance.h"
+#include "mm3d/sun_depth_experiment.h"
 #endif
 // Copyright 2016-2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv2 or any later version
@@ -643,7 +644,62 @@ public:
     }
 #endif
 
+#if defined(__ANDROID__) && defined(ENABLE_MM3D_PRESENTATION)
+    MM3D::SunDepthExperiment::ReadCache sun_depth_cache;
+
+    std::optional<u32> TryExperimentalSunDepth(VAddr vaddr) {
+        using namespace MM3D::SunDepthExperiment;
+        const int selected = mode.load(std::memory_order_relaxed);
+        sun_depth_cache.Select(selected);
+        const auto lifetime = LifetimeNs(selected);
+        constexpr u32 depth_base = 0x1f537fc0;
+        constexpr u32 depth_end = depth_base + 512 * 400 * 4;
+        if (!lifetime || (vaddr & 3u) || vaddr < depth_base || vaddr >= depth_end) {
+            return std::nullopt;
+        }
+        const auto& regs = parent.jit->Regs();
+        // JIT PC is a block marker. Limit this approximation to the observed
+        // title, code signature, register context and framebuffer.
+        if (regs[15] != 0x00183e20 || regs[14] != 0x00183e20 ||
+            regs[2] != depth_base || (parent.jit->Cpsr() & 0x20u)) {
+            return std::nullopt;
+        }
+        const auto process = parent.system.Kernel().GetCurrentProcess();
+        if (!process || !process->codeset ||
+            process->codeset->program_id != 0x0004000000125500ULL) {
+            return std::nullopt;
+        }
+        const auto table = memory.GetCurrentPageTable();
+        if (!table ||
+            table->attributes[vaddr >> Memory::CITRA_PAGE_BITS] !=
+                Memory::PageType::RasterizerCachedMemory ||
+            table->attributes[0x00183e20 >> Memory::CITRA_PAGE_BITS] !=
+                Memory::PageType::Memory ||
+            memory.Read32OrNullopt(0x00183e20) != 0xe5d000c5u ||
+            memory.Read32OrNullopt(0x00183e24) != 0xe1a01fc4u ||
+            memory.Read32OrNullopt(0x00183e90) != 0xe79a0100u) {
+            return std::nullopt;
+        }
+        const auto now = MM3D::InterpolationPerformance::Now();
+        const u32 context = regs[9];
+        if (const auto value = sun_depth_cache.Find(vaddr, context, now, lifetime)) {
+            hits.fetch_add(1, std::memory_order_relaxed);
+            return value;
+        }
+        misses.fetch_add(1, std::memory_order_relaxed);
+        MM3D::InterpolationPerformance::GuestReadScope origin{vaddr,regs[15],regs[14]};
+        const u32 value = memory.Read32(vaddr);
+        sun_depth_cache.Store(vaddr, context, value, now);
+        return value;
+    }
+#endif
+
     std::uint32_t MemoryRead32(VAddr vaddr) override {
+#if defined(__ANDROID__) && defined(ENABLE_MM3D_PRESENTATION)
+        if (const auto value = TryExperimentalSunDepth(vaddr)) {
+            return *value;
+        }
+#endif
 #ifdef ENABLE_MM3D_PRESENTATION
         if(vaddr>=Memory::VRAM_VADDR && vaddr<Memory::VRAM_VADDR_END &&
            MM3D::InterpolationPerformance::pending.load(std::memory_order_relaxed)) {

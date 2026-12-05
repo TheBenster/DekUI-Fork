@@ -1,6 +1,7 @@
 #ifdef ENABLE_MM3D_PRESENTATION
 #include "mm3d/tunic_color.h"
 #include "mm3d/sword_icon.h"
+#include "mm3d/sun_depth_experiment.h"
 #endif
 // Copyright 2015-2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv2 or any later version
@@ -1297,7 +1298,8 @@ void RasterizerCache<T>::FlushRegion(PAddr addr, u32 size, SurfaceId flush_surfa
 
 #if defined(__ANDROID__) && defined(ENABLE_MM3D_PRESENTATION)
         // Only external reads, not surface-specific internal cache flushes.
-        const auto interval = surface.GetFlushInterval(flush_interval, region, !flush_surface_id);
+        const auto interval = surface.GetFlushInterval(flush_interval, region,
+            !flush_surface_id && MM3D::SunDepthExperiment::mode.load(std::memory_order_relaxed) != 0);
 #else
         const auto interval = surface.GetFlushInterval(flush_interval, region);
 #endif

@@ -4,6 +4,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include "video_core/rasterizer_cache/surface_base.h"
+#include "mm3d/sun_depth_experiment.h"
 
 using namespace VideoCore;
 
@@ -131,4 +132,21 @@ TEST_CASE("Bounded depth prefetch covers MM3D visibility samples", "[video_core]
     }
     REQUIRE(surface.GetFlushInterval(first, full).upper() -
             surface.GetFlushInterval(first, full).lower() == 256);
+}
+
+TEST_CASE("Experimental sun read reuse is address context and time bounded", "[video_core][depth_readback]") {
+    using namespace MM3D::SunDepthExperiment;
+    ReadCache cache;
+    constexpr std::uint32_t address = 0x1f5aa86c;
+    constexpr std::uint32_t context = 0x688648;
+    cache.Select(2);
+    REQUIRE_FALSE(cache.Find(address, context, 100, LifetimeNs(2)));
+    cache.Store(address, context, 0, 100);
+    REQUIRE(cache.Find(address, context, 101, LifetimeNs(2)).value() == 0);
+    REQUIRE_FALSE(cache.Find(address + 4, context, 101, LifetimeNs(2)));
+    REQUIRE_FALSE(cache.Find(address, context + 4, 101, LifetimeNs(2)));
+    REQUIRE_FALSE(cache.Find(address, context, 100 + LifetimeNs(2), LifetimeNs(2)));
+    REQUIRE_FALSE(cache.Find(address, context, 99, LifetimeNs(2)));
+    cache.Select(3);
+    REQUIRE_FALSE(cache.Find(address, context, 101, LifetimeNs(3)));
 }

@@ -11,6 +11,7 @@
 #include <string_view>
 #include "common/logging/log.h"
 #include "mm3d/interpolation_timeline.h"
+#include "mm3d/sun_depth_experiment.h"
 
 namespace MM3D::InterpolationPerformance {
 using U64=std::uint64_t;
@@ -351,6 +352,7 @@ inline void Tick(bool replay_enabled,bool presentation_enabled) {
     }
     pending=false;
     ReportTimeline();
+    LOG_INFO(Render_Vulkan,"Sun depth experiment session={} mode={} hits={} misses={}; counters include capture lead-in",session,SunDepthExperiment::mode.load(),SunDepthExperiment::hits.load(),SunDepthExperiment::misses.load());
     LOG_INFO(Render_Vulkan,"Interpolation performance complete session={} replay={} present60={} window_calls={} mean_window_interval_ms={} max_window_interval_ms={}; window callbacks are not display scanout",session,enabled,present,intervals+bool(previous),intervals?double(interval_sum)/intervals/1e6:0.,double(interval_max)/1e6);
     LOG_INFO(Render_Vulkan,"Interpolation performance GPU session={} completed_submissions={} total_ms={} mean_ms={} max_ms={}; submission spans may overlap; not GPU utilization or scanout",session,gpu_sample.calls,double(gpu_sample.ns)/1e6,gpu_sample.calls?double(gpu_sample.ns)/gpu_sample.calls/1e6:0.,double(gpu_max)/1e6);
     for(const auto part : {Part::NativePass,Part::MidpointPass}) {
