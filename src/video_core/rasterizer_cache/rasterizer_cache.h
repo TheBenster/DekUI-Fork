@@ -1295,7 +1295,12 @@ void RasterizerCache<T>::FlushRegion(PAddr addr, u32 size, SurfaceId flush_surfa
         }
         Surface& surface = slot_surfaces[surface_id];
 
+#if defined(__ANDROID__) && defined(ENABLE_MM3D_PRESENTATION)
+        // Only external reads, not surface-specific internal cache flushes.
+        const auto interval = surface.GetFlushInterval(flush_interval, region, !flush_surface_id);
+#else
         const auto interval = surface.GetFlushInterval(flush_interval, region);
+#endif
         ASSERT_MSG(surface.IsRegionValid(interval), "Region owner has invalid regions");
 
         const DebugScope scope{runtime, Common::Vec4f{0.f, 0.f, 0.f, 1.f},
