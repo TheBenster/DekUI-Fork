@@ -557,11 +557,98 @@ public:
     std::uint16_t MemoryRead16(VAddr vaddr) override {
         return memory.Read16(vaddr);
     }
+#ifdef ENABLE_MM3D_PRESENTATION
+    // Diagnostic only: identify the caller of the recurring VRAM read before
+    // attempting any game-specific visibility optimization.
+    bool sun_read_probe_logged = false;
+
+    void TraceSunRead(VAddr vaddr) {
+        if (sun_read_probe_logged) {
+            return;
+        }
+        const auto regs = parent.jit->Regs();
+        constexpr u32 observed_pc = 0x00183e20;
+        if ((regs[15] & ~1u) != observed_pc && (regs[14] & ~1u) != observed_pc) {
+            return;
+        }
+        const auto process = parent.system.Kernel().GetCurrentProcess();
+        if (!process || !process->codeset ||
+            process->codeset->program_id != 0x0004000000125500ULL) {
+            return;
+        }
+        const auto session = MM3D::InterpolationPerformance::ActiveSession();
+        if (!session) {
+            return;
+        }
+        const auto table = memory.GetCurrentPageTable();
+        if (!table) {
+            return;
+        }
+        const auto& code = process->codeset->CodeSegment();
+        const auto in_code = [&](u32 at) {
+            return at >= code.addr && u64(at) + 4 <= u64(code.addr) + code.size;
+        };
+        const auto read_regular = [&](u32 at) -> std::optional<u32> {
+            if ((at & 3u) || table->attributes[at >> Memory::CITRA_PAGE_BITS] !=
+                                Memory::PageType::Memory) {
+                return std::nullopt;
+            }
+            return memory.Read32OrNullopt(at);
+        };
+        if (!in_code(observed_pc) || !read_regular(observed_pc)) {
+            return;
+        }
+        sun_read_probe_logged = true;
+        LOG_INFO(Core_ARM11,
+                 "Sun read probe session={} vram={:08x} pc={:08x} lr={:08x} sp={:08x} cpsr={:08x} code={:08x}+{:08x}",
+                 session, vaddr, regs[15], regs[14], regs[13], parent.jit->Cpsr(),
+                 code.addr, code.size);
+        LOG_INFO(Core_ARM11,
+                 "Sun read registers r0-r12={:08x} {:08x} {:08x} {:08x} {:08x} {:08x} {:08x} {:08x} {:08x} {:08x} {:08x} {:08x} {:08x}",
+                 regs[0], regs[1], regs[2], regs[3], regs[4], regs[5], regs[6],
+                 regs[7], regs[8], regs[9], regs[10], regs[11], regs[12]);
+        for (u32 at = observed_pc - 64; at < observed_pc + 128; at += 4) {
+            if (in_code(at)) {
+                if (const auto word = read_regular(at)) {
+                    LOG_INFO(Core_ARM11, "Sun read code {:08x}: {:08x}", at, *word);
+                }
+            }
+        }
+        // Stack values are only potential return addresses, not a real unwind.
+        // Never read cached GPU memory or log unrelated stack contents.
+        unsigned candidates = 0;
+        for (u32 offset = 0; offset < 384 && candidates < 16; offset += 4) {
+            if (u64(regs[13]) + offset > 0xfffffffcu) {
+                break;
+            }
+            const auto word = read_regular(regs[13] + offset);
+            if (!word) {
+                break;
+            }
+            const u32 at = (*word & ~1u) & ~3u;
+            if (at < 8 || !in_code(at - 8) || !in_code(at)) {
+                continue;
+            }
+            const auto previous = read_regular(at - 4);
+            const auto earlier = read_regular(at - 8);
+            if (!previous || !earlier) {
+                continue;
+            }
+            LOG_INFO(Core_ARM11,
+                     "Sun read return candidate sp+{:03x} value={:08x} preceding={:08x} {:08x}",
+                     offset, *word, *earlier, *previous);
+            ++candidates;
+        }
+        LOG_INFO(Core_ARM11, "Sun read probe complete candidates={}", candidates);
+    }
+#endif
+
     std::uint32_t MemoryRead32(VAddr vaddr) override {
 #ifdef ENABLE_MM3D_PRESENTATION
         if(vaddr>=Memory::VRAM_VADDR && vaddr<Memory::VRAM_VADDR_END &&
            MM3D::InterpolationPerformance::pending.load(std::memory_order_relaxed)) {
             const auto& regs=parent.jit->Regs();
+            TraceSunRead(vaddr);
             MM3D::InterpolationPerformance::GuestReadScope origin{vaddr,regs[15],regs[14]};
             return memory.Read32(vaddr);
         }
